@@ -621,10 +621,71 @@ pip install scapy==2.5.0		# Scapy 从 2.5.0 版本之后就不再支持 Python 2
 > dnsserver@server:~/Desktop$ python 1.py
 > ERROR: Loading module scapy.layers.mspac
 > Traceback (most recent call last):
->   File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/main.py", line 156, in _load
->     mod = importlib.import_module(module)
->   File "/usr/lib/python2.7/importlib/__init__.py", line 37, in import_module
->     __import__(name)
+> File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/main.py", line 156, in _load
+> mod = importlib.import_module(module)
+> File "/usr/lib/python2.7/importlib/__init__.py", line 37, in import_module
+> __import__(name)
+> File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/layers/mspac.py", line 482, in <module>
+> class CLAIM_ENTRY(NDRPacket):
+> File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/layers/mspac.py", line 486, in CLAIM_ENTRY
+> NDRInt3264EnumField("Type", 0, CLAIM_TYPE),
+> File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/layers/dcerpc.py", line 1102, in __init__
+> _NDREnumField(*args, **kwargs), align=(2, 4)
+> File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/fields.py", line 2467, in __init__
+> keys = list(enum)  # type: ignore
+> TypeError: 'type' object is not iterable
+> ('up_domain', 'example.com')
+> Traceback (most recent call last):
+> File "1.py", line 136, in <module>
+> start_poison(traget_DNS_server,traget_domain)
+> File "1.py", line 97, in start_poison
+> IP_list = Get_target_IP_list(traget_DNS_server,up_domain)
+> File "1.py", line 32, in Get_target_IP_list
+> ans = sr1(IP(dst=target_server)/UDP(sport=RandShort(), dport=53)/DNS(rd=1,qd=DNSQR(qname=domain,qtype="NS")))
+> File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/sendrecv.py", line 663, in sr1
+> ans, _ = sr(*args, **kargs)
+> File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/sendrecv.py", line 651, in sr
+> iface=iface, nofilter=nofilter)
+> File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/arch/linux.py", line 485, in __init__
+> socket.AF_PACKET, socket.SOCK_RAW, socket.htons(type))
+> File "/usr/lib/python2.7/socket.py", line 191, in __init__
+> _sock = _realsocket(family, type, proto)
+> socket.error: [Errno 1] Operation not permitted
+> ```
+>
+> 这里有两种报错的混合：
+>
+> - 非管理员运行导致的权限问题 `socket.error: [Errno 1] Operation not permitted` 
+> - **加载 `mspac` 时抛了 `TypeError`** ，错误是在 Scapy 代码执行时触发的……？
+>
+> 第一个问题单纯加上 `sudo` 就可以了，而第二个就不是这么简单了。
+>
+> ---
+>
+> 为什么会出这种问题呢？当时首先想到最可能的问题，就是**版本**。
+>
+> 前面已经知道，这台虚拟机上面是 Python 2.7 + pip 8.1.1 ，这实际上相当旧。而 Scapy 对 Py2 的支持止于 **2.5.0** 版本。
+>
+> 而且[根据 pip 后续更新公告](https://pythoninsider.blogspot.com/2020/11/pip-20-3-release-new-resolver.html?m=0)，旧版 py 环境下的 pip 会选择旧版的解析器，而**旧解析器不考虑依赖冲突**。
+>
+> 再看看当时运行的：
+>
+> ```bash
+> pip install --pre scapy[basic] 	# 最新的 Python 2 兼容版本
+> ```
+>
+> 这里实际上只要求安装“安装当前可用的**最新**预发布版或稳定版”，结合上面所述，他可能并不会在意兼容性。
+>
+> ---
+>
+> 然而这并不成立。我们测试后得知，即使这样安装最后的版本仍然是正常的 2.5.0，那个 bug 并没有在这里作祟。
+>
+> 鉴于之前是在mspac处报错的，我们进行了这样的测试，专门导入mspac部分：
+>
+> ```bash
+> dnsserver@server:~$ python -c "import scapy.layers.mspac"
+> Traceback (most recent call last):
+>   File "<string>", line 1, in <module>
 >   File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/layers/mspac.py", line 482, in <module>
 >     class CLAIM_ENTRY(NDRPacket):
 >   File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/layers/mspac.py", line 486, in CLAIM_ENTRY
@@ -634,26 +695,11 @@ pip install scapy==2.5.0		# Scapy 从 2.5.0 版本之后就不再支持 Python 2
 >   File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/fields.py", line 2467, in __init__
 >     keys = list(enum)  # type: ignore
 > TypeError: 'type' object is not iterable
-> ('up_domain', 'example.com')
-> Traceback (most recent call last):
->   File "1.py", line 136, in <module>
->     start_poison(traget_DNS_server,traget_domain)
->   File "1.py", line 97, in start_poison
->     IP_list = Get_target_IP_list(traget_DNS_server,up_domain)
->   File "1.py", line 32, in Get_target_IP_list
->     ans = sr1(IP(dst=target_server)/UDP(sport=RandShort(), dport=53)/DNS(rd=1,qd=DNSQR(qname=domain,qtype="NS")))
->   File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/sendrecv.py", line 663, in sr1
->     ans, _ = sr(*args, **kargs)
->   File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/sendrecv.py", line 651, in sr
->     iface=iface, nofilter=nofilter)
->   File "/home/dnsserver/.local/lib/python2.7/site-packages/scapy/arch/linux.py", line 485, in __init__
->     socket.AF_PACKET, socket.SOCK_RAW, socket.htons(type))
->   File "/usr/lib/python2.7/socket.py", line 191, in __init__
->     _sock = _realsocket(family, type, proto)
-> socket.error: [Errno 1] Operation not permitted
 > ```
 >
-> ·
+> 结果不出所料复现了类似的错误，**即使导入也会出错**。
+>
+> 这里的出错指向 `enum` ，于是又做了如下调查：
 
 然后运行投毒程序（附件中的）：
 
@@ -809,3 +855,5 @@ start_poison(traget_DNS_server,traget_domain)
 十分抱歉再次拖延！确实不熟悉 Linux 以及网络相关操作 qwq
 
 11-16凌晨：这个人没救了
+
+11-21：……
